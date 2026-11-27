@@ -33,15 +33,17 @@ final class GitHubAPI: @unchecked Sendable {
     let token: String
     init(token: String) { self.token = token }
 
-    func raw(_ method: String, _ path: String, json: Any? = nil) async throws -> (Data, HTTPURLResponse) {
+    func raw(_ method: String, _ path: String, json: Any? = nil,
+             accept: String = "application/vnd.github+json") async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: "https://api.github.com" + path) else {
             throw GitHubError(status: 0, message: "Bad URL: \(path)")
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 180
+        req.cachePolicy = .reloadIgnoringLocalCacheData // GitHub sends max-age=60; never show stale files after a commit
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue(accept, forHTTPHeaderField: "Accept")
         req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         req.setValue("ZipPush", forHTTPHeaderField: "User-Agent")
         if let json {

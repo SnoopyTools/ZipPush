@@ -1,0 +1,669 @@
+import SwiftUI
+import UIKit
+
+// MARK: - Shared bits
+
+struct SharedFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+/// UITextView-based code viewer/editor: fast with big files, monospaced, no smart quotes or autocorrect.
+struct CodeTextView: UIViewRepresentable {
+    @Binding var text: String
+    var editable: Bool
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        tv.autocorrectionType = .no
+        tv.autocapitalizationType = .none
+        tv.spellCheckingType = .no
+        tv.smartQuotesType = .no
+        tv.smartDashesType = .no
+        tv.smartInsertDeleteType = .no
+        tv.alwaysBounceVertical = true
+        tv.keyboardDismissMode = .interactive
+        tv.textContainerInset = UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
+        tv.delegate = context.coordinator
+        tv.text = text
+        return tv
+    }
+
+    func updateUIView(_ tv: UITextView, context: Context) {
+        context.coordinator.parent = self
+        tv.isEditable = editable
+        if tv.text != text { tv.text = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: CodeTextView
+        init(_ parent: CodeTextView) { self.parent = parent }
+        func textViewDidChange(_ tv: UITextView) { parent.text = tv.text }
+    }
+}
+
+struct CommitSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let branch: String
+    let onCommit: (String) async throws -> Void
+    @State private var message: String
+    @State private var busy = false
+    @State private var error: String?
+
+    init(title: String, branch: String, defaultMessage: String, onCommit: @escaping (String) async throws -> Void) {
+        self.title = title
+        self.branch = branch
+        self.onCommit = onCommit
+        _message = State(initialValue: defaultMessage)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Commit message", text: $message, axis: .vertical)
+                } footer: {
+                    Text("Commits straight to \(branch).")
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    if busy {
+                        ProgressView()
+                    } else {
+                        Button("Commit") { commit() }.disabled(message.trimmed.isEmpty)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled(busy)
+    }
+
+    private func commit() {
+        busy = true
+        error = nil
+        Task {
+            do {
+                try await onCommit(message.trimmed)
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+}
+
+private func fileIcon(_ name: String) -> String {
+    switch (name as NSString).pathExtension.lowercased() {
+    case "swift", "m", "h", "c", "cpp", "mm", "js", "ts", "py", "sh", "rb", "go", "rs", "java", "kt": return "chevron.left.forwardslash.chevron.right"
+    case "png", "jpg", "jpeg", "gif", "heic", "webp", "svg": return "photo"
+    case "zip", "ipa", "deb", "tar", "gz", "dylib": return "doc.zipper"
+    case "md", "txt": return "doc.text"
+    case "json", "plist", "yml", "yaml", "xml", "toml", "entitlements": return "curlybraces"
+    default: return "doc"
+    }
+}
+
+private func sizeString(_ bytes: Int) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+}
+
+// MARK: - Repo hub
+
+struct RepoView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.openURL) private var openURL
+    let repo: Repo
+    @State private var branches: [String] = []
+    @State private var branch = ""
+    @State private var downloading = false
+    @State private var share: SharedFile?
+    @State private var error: String?
+
+    init(repo: Repo) { self.repo = repo }
+
+    private var branchOptions: [String] {
+        var b = branches
+        if !branch.isEmpty && !b.contains(branch) { b.insert(branch, at: 0) }
+        return b
+    }
+
+    var body: some View {
+        List {
+            if let zip = state.pendingZip {
+                Section {
+                    NavigationLink {
+                        PushView(repo: repo, initialBranch: branch)
+                    } label: {
+                        Label("Push \(zip.lastPathComponent) here", systemImage: "doc.zipper")
+                    }
+                }
+            }
+            Section {
+                Picker("Branch", selection: $branch) {
+                    ForEach(branchOptions, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.menu)
+            }
+            Section {
+                NavigationLink {
+                    DirectoryView(repo: repo, branch: branch, path: "")
+                } label: {
+                    Label("Browse code", systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                NavigationLink {
+                    ReleasesView(repo: repo)
+                } label: {
+                    Label("Releases", systemImage: "shippingbox")
+                }
+                NavigationLink {
+                    PushView(repo: repo, initialBranch: branch)
+                } label: {
+                    Label("Push a zip", systemImage: "arrow.up.doc")
+                }
+            }
+            Section {
+                Button { downloadSource() } label: {
+                    HStack {
+                        Label("Download source (.zip)", systemImage: "arrow.down.circle")
+                        if downloading { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(downloading || branch.isEmpty)
+                Button { openURL(repo.htmlURL) } label: {
+                    Label("Open on GitHub", systemImage: "safari")
+                }
+            }
+            if let error {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle(repo.name)
+        .onAppear { if branch.isEmpty { branch = repo.defaultBranch ?? "main" } }
+        .task { await loadBranches() }
+        .sheet(item: $share) { ShareSheet(url: $0.url) }
+    }
+
+    private func loadBranches() async {
+        guard let api = state.api else { return }
+        if let b = try? await api.branches(repo.fullName), !b.isEmpty { branches = b }
+    }
+
+    private func downloadSource() {
+        guard let api = state.api else { return }
+        downloading = true
+        error = nil
+        let b = branch
+        Task {
+            do {
+                let url = try await api.download("/repos/\(repo.fullName)/zipball/\(b.pathEscaped)",
+                                                 accept: "application/vnd.github+json",
+                                                 fileName: "\(repo.name)-\(b).zip")
+                share = SharedFile(url: url)
+            } catch {
+                self.error = error.localizedDescription
+            }
+            downloading = false
+        }
+    }
+}
+
+// MARK: - Code browser
+
+struct DirectoryView: View {
+    @EnvironmentObject var state: AppState
+    let repo: Repo
+    let branch: String
+    let path: String
+    @State private var items: [ContentItem] = []
+    @State private var loading = false
+    @State private var error: String?
+    @State private var showNewFile = false
+
+    init(repo: Repo, branch: String, path: String) {
+        self.repo = repo
+        self.branch = branch
+        self.path = path
+    }
+
+    var body: some View {
+        List {
+            if let error {
+                Text(error).foregroundStyle(error.contains("empty") ? Color.secondary : Color.red)
+            }
+            ForEach(items) { item in
+                switch item.type {
+                case "dir":
+                    NavigationLink {
+                        DirectoryView(repo: repo, branch: branch, path: item.path)
+                    } label: {
+                        Label(item.name, systemImage: "folder.fill")
+                    }
+                case "file":
+                    NavigationLink {
+                        FileView(repo: repo, branch: branch, item: item)
+                    } label: {
+                        HStack {
+                            Label(item.name, systemImage: fileIcon(item.name))
+                            Spacer()
+                            Text(sizeString(item.size)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                default:
+                    Label(item.name, systemImage: item.type == "submodule" ? "shippingbox" : "link")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .overlay { if loading && items.isEmpty && error == nil { ProgressView() } }
+        .navigationTitle(path.isEmpty ? repo.name : (path as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(path.isEmpty ? repo.name : (path as NSString).lastPathComponent).font(.headline)
+                    Text(branch).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button { showNewFile = true } label: { Image(systemName: "doc.badge.plus") }
+            }
+        }
+        .refreshable { await load() }
+        .onAppear { Task { await load() } }
+        .sheet(isPresented: $showNewFile) {
+            NewFileView(repo: repo, branch: branch, folder: path) { Task { await load() } }
+        }
+    }
+
+    private func load() async {
+        guard let api = state.api else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            items = try await api.contents(repo.fullName, path: path, ref: branch)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct FileView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    let repo: Repo
+    let branch: String
+    let item: ContentItem
+
+    @State private var loading = true
+    @State private var error: String?
+    @State private var data: Data?
+    @State private var text: String?
+    @State private var image: UIImage?
+    @State private var sha: String
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var showCommit = false
+    @State private var confirmDelete = false
+    @State private var share: SharedFile?
+    @State private var savedNote: String?
+
+    init(repo: Repo, branch: String, item: ContentItem) {
+        self.repo = repo
+        self.branch = branch
+        self.item = item
+        _sha = State(initialValue: item.sha)
+    }
+
+    private var webURL: URL? {
+        URL(string: "https://github.com/\(repo.fullName)/blob/\(branch.pathEscaped)/\(item.path.pathEscaped)")
+    }
+
+    var body: some View {
+        content
+            .navigationTitle(item.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(editing)
+            .toolbar { toolbar }
+            .safeAreaInset(edge: .bottom) {
+                if let savedNote {
+                    Label(savedNote, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .padding(8)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding(.bottom, 8)
+                }
+            }
+            .sheet(isPresented: $showCommit) {
+                CommitSheet(title: "Commit changes", branch: branch, defaultMessage: "Update \(item.name)") { msg in
+                    try await commit(message: msg)
+                }
+            }
+            .confirmationDialog("Delete \(item.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete and commit", role: .destructive) { delete() }
+            } message: {
+                Text("This commits the deletion to \(branch). You can restore it from the repo's history.")
+            }
+            .sheet(item: $share) { ShareSheet(url: $0.url) }
+            .task { await load() }
+    }
+
+    @ViewBuilder private var content: some View {
+        if loading {
+            ProgressView()
+        } else if let error, data == nil {
+            Text(error).foregroundStyle(.red).padding()
+        } else if text != nil {
+            CodeTextView(text: editing ? $draft : Binding(get: { text ?? "" }, set: { _ in }), editable: editing)
+                .ignoresSafeArea(.container, edges: .bottom)
+        } else if let image {
+            ScrollView([.horizontal, .vertical]) { Image(uiImage: image) }
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: fileIcon(item.name)).font(.system(size: 44)).foregroundStyle(.secondary)
+                Text("Binary file · \(sizeString(data?.count ?? item.size))").foregroundStyle(.secondary)
+                Button("Download") { shareFile() }.buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if editing {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { editing = false }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Commit") { showCommit = true }.disabled(draft == text)
+            }
+        } else {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    if text != nil {
+                        Button { draft = text ?? ""; editing = true } label: { Label("Edit", systemImage: "pencil") }
+                    }
+                    Button { shareFile() } label: { Label("Download / Share", systemImage: "square.and.arrow.up") }
+                    if let webURL {
+                        Button { UIPasteboard.general.string = webURL.absoluteString } label: { Label("Copy link", systemImage: "link") }
+                        Button { openURL(webURL) } label: { Label("Open on GitHub", systemImage: "safari") }
+                    }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .disabled(loading)
+            }
+        }
+    }
+
+    private func load() async {
+        guard let api = state.api, data == nil else { return }
+        do {
+            let d = try await api.fileData(repo.fullName, path: item.path, ref: branch)
+            data = d
+            let isImage = ["png", "jpg", "jpeg", "gif", "heic", "webp"].contains((item.name as NSString).pathExtension.lowercased())
+            if isImage, let img = UIImage(data: d) {
+                image = img
+            } else if !d.prefix(8000).contains(0), let s = String(data: d, encoding: .utf8) {
+                text = s
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+
+    private func commit(message: String) async throws {
+        guard let api = state.api else { return }
+        let newData = Data(draft.utf8)
+        sha = try await api.putFile(repo.fullName, path: item.path, branch: branch, data: newData, sha: sha, message: message)
+        text = draft
+        data = newData
+        editing = false
+        flash("Committed to \(branch)")
+    }
+
+    private func delete() {
+        guard let api = state.api else { return }
+        Task {
+            do {
+                try await api.deleteFile(repo.fullName, path: item.path, branch: branch, sha: sha, message: "Delete \(item.name)")
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+                flash(error.localizedDescription)
+            }
+        }
+    }
+
+    private func shareFile() {
+        guard let data else { return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent(item.name)
+            try data.write(to: url)
+            share = SharedFile(url: url)
+        } catch {
+            flash(error.localizedDescription)
+        }
+    }
+
+    private func flash(_ note: String) {
+        savedNote = note
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if savedNote == note { savedNote = nil } }
+    }
+}
+
+struct NewFileView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let repo: Repo
+    let branch: String
+    let folder: String
+    let onCreated: () -> Void
+    @State private var name = ""
+    @State private var content = ""
+    @State private var showCommit = false
+
+    init(repo: Repo, branch: String, folder: String, onCreated: @escaping () -> Void) {
+        self.repo = repo
+        self.branch = branch
+        self.folder = folder
+        self.onCreated = onCreated
+    }
+
+    private var fullPath: String {
+        let n = name.trimmed
+        return folder.isEmpty ? n : folder + "/" + n
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                TextField("File name (folders allowed, e.g. src/main.swift)", text: $name)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.body.monospaced())
+                    .padding(12)
+                Divider()
+                CodeTextView(text: $content, editable: true)
+            }
+            .navigationTitle(folder.isEmpty ? "New file" : "New file in \(folder)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Commit") { showCommit = true }.disabled(name.trimmed.isEmpty)
+                }
+            }
+            .sheet(isPresented: $showCommit) {
+                CommitSheet(title: "Create file", branch: branch, defaultMessage: "Add \(name.trimmed)") { msg in
+                    guard let api = state.api else { return }
+                    try await api.putFile(repo.fullName, path: fullPath, branch: branch,
+                                          data: Data(content.utf8), sha: nil, message: msg)
+                    onCreated()
+                    dismiss()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Releases
+
+struct ReleasesView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.openURL) private var openURL
+    let repo: Repo
+    @State private var releases: [Release] = []
+    @State private var loading = false
+    @State private var error: String?
+    @State private var busyKey: String?
+    @State private var share: SharedFile?
+    @State private var copied: String?
+
+    init(repo: Repo) { self.repo = repo }
+
+    var body: some View {
+        List {
+            if let error {
+                Text(error).foregroundStyle(.red)
+            }
+            if !loading && releases.isEmpty && error == nil {
+                Text("No releases yet.").foregroundStyle(.secondary)
+            }
+            ForEach(releases) { rel in
+                Section {
+                    if let notes = rel.body?.trimmed, !notes.isEmpty {
+                        DisclosureGroup("Release notes") {
+                            Text(markdown(notes)).font(.footnote)
+                        }
+                    }
+                    ForEach(rel.assets) { asset in
+                        downloadRow(key: "a\(asset.id)", title: asset.name, icon: fileIcon(asset.name),
+                                    detail: "\(sizeString(asset.size)) · \(asset.downloadCount) downloads",
+                                    link: asset.browserDownloadURL) {
+                            try await state.api!.download(asset.url, accept: "application/octet-stream", fileName: asset.name)
+                        }
+                    }
+                    if let zip = rel.zipballURL {
+                        downloadRow(key: "z\(rel.id)", title: "Source code (zip)", icon: "doc.zipper", detail: nil,
+                                    link: "https://github.com/\(repo.fullName)/archive/refs/tags/\(rel.tagName).zip") {
+                            try await state.api!.download(zip, accept: "application/vnd.github+json",
+                                                          fileName: "\(repo.name)-\(rel.tagName).zip")
+                        }
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(rel.title).font(.headline).foregroundStyle(.primary)
+                            if rel === releases.first, !rel.prerelease, !rel.draft { badge("Latest", .green) }
+                            if rel.prerelease { badge("Pre-release", .orange) }
+                            if rel.draft { badge("Draft", .gray) }
+                        }
+                        Text([rel.tagName, date(rel.publishedAt)].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                    }
+                    .textCase(nil)
+                }
+            }
+        }
+        .overlay { if loading && releases.isEmpty { ProgressView() } }
+        .navigationTitle("Releases")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        .task { await load() }
+        .sheet(item: $share) { ShareSheet(url: $0.url) }
+        .safeAreaInset(edge: .bottom) {
+            if let copied {
+                Label(copied, systemImage: "link").font(.footnote).padding(8)
+                    .background(.thinMaterial, in: Capsule()).padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func downloadRow(key: String, title: String, icon: String, detail: String?, link: String,
+                             fetch: @escaping () async throws -> URL) -> some View {
+        Button {
+            busyKey = key
+            error = nil
+            Task {
+                do { share = SharedFile(url: try await fetch()) } catch { self.error = error.localizedDescription }
+                busyKey = nil
+            }
+        } label: {
+            HStack {
+                Image(systemName: icon).foregroundStyle(.secondary).frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(.primary).lineLimit(1)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                if busyKey == key { ProgressView() } else { Image(systemName: "arrow.down.circle") }
+            }
+        }
+        .disabled(busyKey != nil)
+        .swipeActions {
+            Button { copyLink(link) } label: { Label("Copy link", systemImage: "link") }.tint(.blue)
+        }
+        .contextMenu {
+            Button { copyLink(link) } label: { Label("Copy download link", systemImage: "link") }
+            if let url = URL(string: link) {
+                Button { openURL(url) } label: { Label("Open in Safari", systemImage: "safari") }
+            }
+        }
+    }
+
+    private func copyLink(_ link: String) {
+        UIPasteboard.general.string = link
+        copied = "Link copied"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = nil }
+    }
+
+    private func badge(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+            .background(color.opacity(0.2), in: Capsule()).foregroundStyle(color)
+    }
+
+    private func markdown(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(s)
+    }
+
+    private func date(_ iso: String?) -> String? {
+        guard let iso, let d = ISO8601DateFormatter().date(from: iso) else { return nil }
+        return d.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private func load() async {
+        guard let api = state.api else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            releases = try await api.releases(repo.fullName)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}

@@ -103,4 +103,10 @@ final class AppState: ObservableObject {
 
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var pathEscaped: String { addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? self }
+    var queryEscaped: String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#")
+        return addingPercentEncoding(withAllowedCharacters: allowed) ?? self
+    }
 }
