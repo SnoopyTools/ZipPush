@@ -172,7 +172,7 @@ struct RepoListView: View {
             .searchable(text: $search, prompt: "Search repos")
             .refreshable { await load() }
             .navigationTitle(state.user?.login ?? "Repos")
-            .navigationDestination(for: Repo.self) { PushView(repo: $0) }
+            .navigationDestination(for: Repo.self) { RepoView(repo: $0) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showNew = true } label: { Image(systemName: "plus") }
@@ -266,6 +266,12 @@ struct PushView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.openURL) private var openURL
     let repo: Repo
+    let initialBranch: String?
+
+    init(repo: Repo, initialBranch: String? = nil) {
+        self.repo = repo
+        self.initialBranch = initialBranch
+    }
 
     @State private var zip: ExtractedZip?
     @State private var loadingZip = false
@@ -365,7 +371,7 @@ struct PushView: View {
             Text("Replace makes the repo match the zip exactly — files not in the zip are deleted. Add & overwrite keeps the other files.")
         }
         .onAppear {
-            if branch.isEmpty { branch = repo.defaultBranch ?? "main" }
+            if branch.isEmpty { branch = initialBranch ?? repo.defaultBranch ?? "main" }
             if zip == nil, let pending = state.pendingZip {
                 state.pendingZip = nil
                 load(pending)

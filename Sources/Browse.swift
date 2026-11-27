@@ -554,37 +554,9 @@ struct ReleasesView: View {
             }
             ForEach(releases) { rel in
                 Section {
-                    if let notes = rel.body?.trimmed, !notes.isEmpty {
-                        DisclosureGroup("Release notes") {
-                            Text(markdown(notes)).font(.footnote)
-                        }
-                    }
-                    ForEach(rel.assets) { asset in
-                        downloadRow(key: "a\(asset.id)", title: asset.name, icon: fileIcon(asset.name),
-                                    detail: "\(sizeString(asset.size)) · \(asset.downloadCount) downloads",
-                                    link: asset.browserDownloadURL) {
-                            try await state.api!.download(asset.url, accept: "application/octet-stream", fileName: asset.name)
-                        }
-                    }
-                    if let zip = rel.zipballURL {
-                        downloadRow(key: "z\(rel.id)", title: "Source code (zip)", icon: "doc.zipper", detail: nil,
-                                    link: "https://github.com/\(repo.fullName)/archive/refs/tags/\(rel.tagName).zip") {
-                            try await state.api!.download(zip, accept: "application/vnd.github+json",
-                                                          fileName: "\(repo.name)-\(rel.tagName).zip")
-                        }
-                    }
+                    releaseRows(rel)
                 } header: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(rel.title).font(.headline).foregroundStyle(.primary)
-                            if rel === releases.first, !rel.prerelease, !rel.draft { badge("Latest", .green) }
-                            if rel.prerelease { badge("Pre-release", .orange) }
-                            if rel.draft { badge("Draft", .gray) }
-                        }
-                        Text([rel.tagName, date(rel.publishedAt)].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption)
-                    }
-                    .textCase(nil)
+                    releaseHeader(rel)
                 }
             }
         }
@@ -600,6 +572,55 @@ struct ReleasesView: View {
                     .background(.thinMaterial, in: Capsule()).padding(.bottom, 8)
             }
         }
+    }
+
+    private var latestID: Int? { releases.first { !$0.draft && !$0.prerelease }?.id }
+
+    @ViewBuilder private func releaseRows(_ rel: Release) -> some View {
+        if let notes = rel.body?.trimmed, !notes.isEmpty {
+            DisclosureGroup("Release notes") {
+                Text(markdown(notes)).font(.footnote)
+            }
+        }
+        ForEach(rel.assets) { asset in
+            assetRow(asset)
+        }
+        if let zip = rel.zipballURL {
+            sourceRow(rel, zipball: zip)
+        }
+    }
+
+    private func assetRow(_ asset: Asset) -> some View {
+        let detail = "\(sizeString(asset.size)) · \(asset.downloadCount) downloads"
+        return downloadRow(key: "a\(asset.id)", title: asset.name, icon: fileIcon(asset.name),
+                           detail: detail, link: asset.browserDownloadURL) {
+            guard let api = state.api else { throw GitHubError(status: 0, message: "Signed out") }
+            return try await api.download(asset.url, accept: "application/octet-stream", fileName: asset.name)
+        }
+    }
+
+    private func sourceRow(_ rel: Release, zipball: String) -> some View {
+        let link = "https://github.com/\(repo.fullName)/archive/refs/tags/\(rel.tagName).zip"
+        let fileName = "\(repo.name)-\(rel.tagName).zip"
+        return downloadRow(key: "z\(rel.id)", title: "Source code (zip)", icon: "doc.zipper",
+                           detail: nil, link: link) {
+            guard let api = state.api else { throw GitHubError(status: 0, message: "Signed out") }
+            return try await api.download(zipball, accept: "application/vnd.github+json", fileName: fileName)
+        }
+    }
+
+    private func releaseHeader(_ rel: Release) -> some View {
+        let subtitle = [rel.tagName, date(rel.publishedAt)].compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(rel.title).font(.headline).foregroundStyle(.primary)
+                if rel.id == latestID { badge("Latest", .green) }
+                if rel.prerelease { badge("Pre-release", .orange) }
+                if rel.draft { badge("Draft", .gray) }
+            }
+            Text(subtitle).font(.caption)
+        }
+        .textCase(nil)
     }
 
     private func downloadRow(key: String, title: String, icon: String, detail: String?, link: String,
