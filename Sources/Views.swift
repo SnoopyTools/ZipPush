@@ -3,12 +3,13 @@ import UIKit
 import UniformTypeIdentifiers
 
 @main
-struct ZipPushApp: App {
+struct GitXploreApp: App {
     @StateObject private var state = AppState()
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(state)
+                .tint(Theme.indigo)
                 .onOpenURL { state.receive($0) }
         }
     }
@@ -36,15 +37,46 @@ struct LoginView: View {
     @State private var flowTask: Task<Void, Never>?
     @State private var busy = false
     @State private var error: String?
+    @State private var showAbout = false
 
     var body: some View {
         Form {
+            Section {
+                VStack(spacing: 10) {
+                    AppLogo(size: 96)
+                    Text("GitXplore").font(.largeTitle.bold())
+                    Text("Browse, edit and push to your GitHub repos")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .listRowBackground(Color.clear)
+            }
+
+            Section {
+                SecureField("ghp_… or github_pat_…", text: $tokenText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.body.monospaced())
+            } header: {
+                Text("Personal access token")
+            } footer: {
+                Text("Make one at github.com/settings/tokens. Classic token: tick repo and workflow. Fine-grained: Contents, Workflows and Administration (read & write).")
+            }
+            Section {
+                GradientRowButton("Sign in with token", systemImage: "key.fill") { signInWithToken() }
+                    .disabled(tokenText.trimmed.isEmpty || busy)
+            }
+
             Section {
                 if let device {
                     VStack(spacing: 12) {
                         Text("Enter this code on GitHub").font(.subheadline).foregroundStyle(.secondary)
                         Text(device.userCode)
                             .font(.system(size: 34, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Theme.gradient)
                             .textSelection(.enabled)
                         HStack {
                             Button("Copy code") { UIPasteboard.general.string = device.userCode }
@@ -64,32 +96,30 @@ struct LoginView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.body.monospaced())
-                    Button("Sign in with GitHub") { startDeviceFlow() }
-                        .disabled(clientID.trimmed.isEmpty || busy)
+                    Button { startDeviceFlow() } label: {
+                        IconLabel("Sign in with GitHub code", systemImage: "person.badge.key.fill", color: .black)
+                    }
+                    .disabled(clientID.trimmed.isEmpty || busy)
                 }
             } header: {
-                Text("Sign in with GitHub")
+                Text("Or sign in with a code")
             } footer: {
-                Text("On github.com go to Settings → Developer settings → OAuth Apps → New OAuth App (any homepage/callback URL), tick “Enable Device Flow”, then paste its Client ID here.")
-            }
-
-            Section {
-                SecureField("ghp_… or github_pat_…", text: $tokenText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Sign in with token") { signInWithToken() }
-                    .disabled(tokenText.trimmed.isEmpty || busy)
-            } header: {
-                Text("Or use a personal access token")
-            } footer: {
-                Text("Classic token: tick the repo and workflow scopes. Fine-grained token: Contents, Workflows and Administration set to read & write.")
+                Text("Needs an OAuth App: github.com/settings/developers → New OAuth App (any URLs) → tick “Enable Device Flow” → paste its Client ID.")
             }
 
             if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
+
+            Section { VersionFooter() }
         }
-        .navigationTitle("ZipPush")
+        .themedBackground()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showAbout = true } label: { Image(systemName: "info.circle") }
+            }
+        }
+        .sheet(isPresented: $showAbout) { AboutView() }
         .onDisappear { flowTask?.cancel() }
     }
 
@@ -132,6 +162,7 @@ struct RepoListView: View {
     @State private var error: String?
     @State private var search = ""
     @State private var showNew = false
+    @State private var showAbout = false
     @State private var path: [Repo] = []
 
     private var filtered: [Repo] {
@@ -141,47 +172,48 @@ struct RepoListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                if let user = state.user, search.isEmpty {
+                    Section { userCard(user) }
+                }
                 if let warn = state.scopeWarning {
-                    Label(warn, systemImage: "exclamationmark.triangle")
+                    Label(warn, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(.orange)
                 }
                 if let zip = state.pendingZip {
-                    Label("\(zip.lastPathComponent) is ready — pick a repo", systemImage: "doc.zipper")
+                    IconLabel("\(zip.lastPathComponent) is ready — pick a repo", systemImage: "doc.zipper", color: Theme.purple)
                 }
                 if let error {
                     Text(error).foregroundStyle(.red)
                 }
                 Section {
                     ForEach(filtered) { repo in
-                        NavigationLink(value: repo) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(repo.name).font(.headline)
-                                    if repo.isPrivate {
-                                        Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                Text(repo.fullName).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                        NavigationLink(value: repo) { repoRow(repo) }
                     }
+                } header: {
+                    if !repos.isEmpty { Text(search.isEmpty ? "\(repos.count) repositories" : "\(filtered.count) matches") }
                 }
+                if !repos.isEmpty { Section { VersionFooter() } }
             }
+            .themedBackground()
             .overlay { if loading && repos.isEmpty { ProgressView() } }
             .searchable(text: $search, prompt: "Search repos")
             .refreshable { await load() }
-            .navigationTitle(state.user?.login ?? "Repos")
+            .navigationTitle("GitXplore")
             .navigationDestination(for: Repo.self) { RepoView(repo: $0) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { showNew = true } label: { Image(systemName: "plus") }
+                    Button { showNew = true } label: { Image(systemName: "plus.circle.fill").font(.title3) }
                 }
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
-                        Button("Sign out", role: .destructive) { state.signOut() }
+                        if let login = state.user?.login { Text("Signed in as \(login)") }
+                        Button { showAbout = true } label: { Label("About GitXplore", systemImage: "info.circle") }
+                        Button(role: .destructive) { state.signOut() } label: {
+                            Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
                     } label: {
-                        Image(systemName: "person.crop.circle")
+                        avatar(size: 30)
                     }
                 }
             }
@@ -191,8 +223,54 @@ struct RepoListView: View {
                     path = [repo]
                 }
             }
+            .sheet(isPresented: $showAbout) { AboutView() }
             .task { if repos.isEmpty { await load() } }
         }
+    }
+
+    private func avatar(size: CGFloat) -> some View {
+        AsyncImage(url: state.user?.avatarURL) { img in
+            img.resizable().scaledToFill()
+        } placeholder: {
+            Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(Theme.gradient)
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private func userCard(_ user: GHUser) -> some View {
+        HStack(spacing: 14) {
+            avatar(size: 54)
+                .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 2))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Signed in as").font(.caption).opacity(0.85)
+                Text(user.login).font(.title3.bold())
+            }
+            Spacer()
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.title2)
+                .opacity(0.8)
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+    }
+
+    private func repoRow(_ repo: Repo) -> some View {
+        HStack(spacing: 12) {
+            IconBadge(systemImage: repo.isPrivate ? "lock.fill" : "book.closed.fill",
+                      color: repo.isPrivate ? .orange : Theme.indigo, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(repo.name).font(.headline)
+                Text(repo.description?.isEmpty == false ? repo.description! : repo.fullName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private func load() async {
@@ -228,6 +306,7 @@ struct NewRepoView: View {
                 Toggle("Private", isOn: $isPrivate)
                 if let error { Text(error).foregroundStyle(.red) }
             }
+            .themedBackground()
             .navigationTitle("New repo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -298,7 +377,7 @@ struct PushView: View {
                     ProgressView("Unzipping…")
                 } else {
                     Button { showImporter = true } label: {
-                        Label(zip == nil ? "Choose zip…" : "Choose a different zip…", systemImage: "doc.zipper")
+                        IconLabel(zip == nil ? "Choose zip…" : "Choose a different zip…", systemImage: "doc.zipper", color: Theme.purple)
                     }
                     .disabled(pushing)
                 }
@@ -320,25 +399,26 @@ struct PushView: View {
             }
 
             Section("Commit") {
-                TextField("Branch", text: $branch)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("Message", text: $message)
+                Label {
+                    TextField("Branch", text: $branch)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } icon: { IconBadge(systemImage: "arrow.triangle.branch", color: .teal) }
+                Label {
+                    TextField("Message", text: $message)
+                } icon: { IconBadge(systemImage: "text.bubble.fill", color: .blue) }
             }
             .disabled(pushing)
 
             Section {
                 if pushing {
                     VStack(alignment: .leading, spacing: 6) {
-                        ProgressView(value: progress)
+                        ProgressView(value: progress).tint(Theme.purple)
                         Text(status).font(.caption).foregroundStyle(.secondary)
                     }
                 } else {
-                    Button {
+                    GradientRowButton("Push to \(repo.name)", systemImage: "arrow.up.circle.fill") {
                         Task { await prepareToPush() }
-                    } label: {
-                        Label("Push to \(repo.name)", systemImage: "arrow.up.circle.fill")
-                            .frame(maxWidth: .infinity)
                     }
                     .disabled(files.isEmpty || branch.trimmed.isEmpty || loadingZip)
                 }
@@ -346,15 +426,16 @@ struct PushView: View {
 
             if let resultURL {
                 Section {
-                    Label("Pushed!", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    Button("View commit") { openURL(resultURL) }
-                    Button("Open repo") { openURL(repo.htmlURL) }
+                    Label("Pushed!", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.headline)
+                    Button { openURL(resultURL) } label: { IconLabel("View commit", systemImage: "checkmark.seal.fill", color: .green) }
+                    Button { openURL(repo.htmlURL) } label: { IconLabel("Open repo", systemImage: "safari.fill", color: .blue) }
                 }
             }
             if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
         }
+        .themedBackground()
         .navigationTitle(repo.name)
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.zip]) { result in
@@ -430,7 +511,7 @@ struct PushView: View {
         let pusher = Pusher(api: api, repo: repo.fullName)
         let files = self.files
         let branch = self.branch.trimmed
-        let msg = message.trimmed.isEmpty ? "Upload via ZipPush" : message.trimmed
+        let msg = message.trimmed.isEmpty ? "Upload via GitXplore" : message.trimmed
         let defaultBranch = repo.defaultBranch ?? branch
         pushing = true
         progress = 0

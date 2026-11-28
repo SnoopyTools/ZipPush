@@ -30,7 +30,7 @@ enum ZipPrep {
 
     static func extract(_ zipURL: URL) throws -> ExtractedZip {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("zippush-\(UUID().uuidString)", isDirectory: true)
+        let dir = fm.temporaryDirectory.appendingPathComponent("gitxplore-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try fm.unzipItem(at: zipURL, to: dir)
 
@@ -82,7 +82,7 @@ enum ZipImport {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory
         for name in (try? fm.contentsOfDirectory(atPath: tmp.path)) ?? []
-        where name.hasPrefix("zippush-") || name.hasPrefix("import-") {
+        where name.hasPrefix("gitxplore-") || name.hasPrefix("import-") {
             try? fm.removeItem(at: tmp.appendingPathComponent(name))
         }
     }

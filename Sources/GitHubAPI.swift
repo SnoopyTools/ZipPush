@@ -45,7 +45,7 @@ final class GitHubAPI: @unchecked Sendable {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue(accept, forHTTPHeaderField: "Accept")
         req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        req.setValue("ZipPush", forHTTPHeaderField: "User-Agent")
+        req.setValue("GitXplore", forHTTPHeaderField: "User-Agent")
         if let json {
             req.httpBody = try JSONSerialization.data(withJSONObject: json)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

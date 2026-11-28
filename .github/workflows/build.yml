@@ -1,4 +1,4 @@
-name: Build ZipPush
+name: Build GitXplore
 
 on:
   push:
@@ -21,26 +21,27 @@ jobs:
 
       - name: Build
         run: |
-          xcodebuild -project ZipPush.xcodeproj -scheme ZipPush -configuration Release \
+          xcodebuild -project GitXplore.xcodeproj -scheme GitXplore -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build
 
       - name: Package IPA
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/ZipPush.app Payload/
-          zip -qry ZipPush.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/GitXplore.app Payload/
+          zip -qry GitXplore.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ZipPush
-          path: ZipPush.ipa
+          name: GitXplore
+          path: GitXplore.ipa
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: ZipPush build ${{ github.run_number }}
-          body: Built from ${{ github.sha }}. Install ZipPush.ipa with LiveContainer.
-          files: ZipPush.ipa
+          name: GitXplore build ${{ github.run_number }}
+          body: Built from ${{ github.sha }}. Install GitXplore.ipa with LiveContainer.
+          files: GitXplore.ipa
           make_latest: true

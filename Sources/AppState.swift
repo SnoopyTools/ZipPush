@@ -3,7 +3,7 @@ import Security
 
 /// Token storage: Keychain, falling back to a protected file if the Keychain is unavailable (e.g. some LiveContainer setups).
 enum TokenStore {
-    private static let service = "com.snoopytools.zippush"
+    private static let service = "com.snoopytools.gitxplore"
     private static let account = "github-token"
     private static var base: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,

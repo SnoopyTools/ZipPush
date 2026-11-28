@@ -111,7 +111,7 @@ extension GitHubAPI {
         req.timeoutInterval = 600
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue(accept, forHTTPHeaderField: "Accept")
-        req.setValue("ZipPush", forHTTPHeaderField: "User-Agent")
+        req.setValue("GitXplore", forHTTPHeaderField: "User-Agent")
         let (tmp, resp) = try await URLSession.shared.download(for: req, delegate: AuthStripper())
         guard let http = resp as? HTTPURLResponse else { throw GitHubError(status: 0, message: "No response") }
         guard (200..<300).contains(http.statusCode) else {

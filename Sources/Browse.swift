@@ -79,6 +79,7 @@ struct CommitSheet: View {
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
+            .themedBackground()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -148,18 +149,21 @@ struct RepoView: View {
 
     var body: some View {
         List {
+            Section { headerCard }
             if let zip = state.pendingZip {
                 Section {
                     NavigationLink {
                         PushView(repo: repo, initialBranch: branch)
                     } label: {
-                        Label("Push \(zip.lastPathComponent) here", systemImage: "doc.zipper")
+                        IconLabel("Push \(zip.lastPathComponent) here", systemImage: "doc.zipper", color: Theme.purple)
                     }
                 }
             }
             Section {
-                Picker("Branch", selection: $branch) {
+                Picker(selection: $branch) {
                     ForEach(branchOptions, id: \.self) { Text($0).tag($0) }
+                } label: {
+                    IconLabel("Branch", systemImage: "arrow.triangle.branch", color: .teal)
                 }
                 .pickerStyle(.menu)
             }
@@ -167,39 +171,65 @@ struct RepoView: View {
                 NavigationLink {
                     DirectoryView(repo: repo, branch: branch, path: "")
                 } label: {
-                    Label("Browse code", systemImage: "chevron.left.forwardslash.chevron.right")
+                    IconLabel("Browse code", systemImage: "chevron.left.forwardslash.chevron.right", color: .blue)
                 }
                 NavigationLink {
                     ReleasesView(repo: repo)
                 } label: {
-                    Label("Releases", systemImage: "shippingbox")
+                    IconLabel("Releases", systemImage: "shippingbox.fill", color: .orange)
                 }
                 NavigationLink {
                     PushView(repo: repo, initialBranch: branch)
                 } label: {
-                    Label("Push a zip", systemImage: "arrow.up.doc")
+                    IconLabel("Push a zip", systemImage: "arrow.up.doc.fill", color: Theme.purple)
                 }
             }
             Section {
                 Button { downloadSource() } label: {
                     HStack {
-                        Label("Download source (.zip)", systemImage: "arrow.down.circle")
+                        IconLabel("Download source (.zip)", systemImage: "arrow.down.circle.fill", color: .green)
                         if downloading { Spacer(); ProgressView() }
                     }
                 }
                 .disabled(downloading || branch.isEmpty)
                 Button { openURL(repo.htmlURL) } label: {
-                    Label("Open on GitHub", systemImage: "safari")
+                    IconLabel("Open on GitHub", systemImage: "safari.fill", color: .gray)
                 }
             }
             if let error {
                 Section { Text(error).foregroundStyle(.red) }
             }
         }
+        .themedBackground()
         .navigationTitle(repo.name)
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { if branch.isEmpty { branch = repo.defaultBranch ?? "main" } }
         .task { await loadBranches() }
         .sheet(item: $share) { ShareSheet(url: $0.url) }
+    }
+
+    private var headerCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                Image(systemName: repo.isPrivate ? "lock.fill" : "globe")
+                Text(repo.isPrivate ? "Private" : "Public")
+            }
+            .font(.caption.bold())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.white.opacity(0.22), in: Capsule())
+            Text(repo.name).font(.title2.bold())
+            Text(repo.fullName).font(.subheadline).opacity(0.85)
+            if let d = repo.description, !d.isEmpty {
+                Text(d).font(.footnote).opacity(0.92)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
     }
 
     private func loadBranches() async {
@@ -255,14 +285,22 @@ struct DirectoryView: View {
                     NavigationLink {
                         DirectoryView(repo: repo, branch: branch, path: item.path)
                     } label: {
-                        Label(item.name, systemImage: "folder.fill")
+                        Label {
+                            Text(item.name)
+                        } icon: {
+                            Image(systemName: "folder.fill").foregroundStyle(Theme.indigo)
+                        }
                     }
                 case "file":
                     NavigationLink {
                         FileView(repo: repo, branch: branch, item: item)
                     } label: {
                         HStack {
-                            Label(item.name, systemImage: fileIcon(item.name))
+                            Label {
+                                Text(item.name)
+                            } icon: {
+                                Image(systemName: fileIcon(item.name)).foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Text(sizeString(item.size)).font(.caption).foregroundStyle(.secondary)
                         }
@@ -273,6 +311,7 @@ struct DirectoryView: View {
                 }
             }
         }
+        .themedBackground()
         .overlay { if loading && items.isEmpty && error == nil { ProgressView() } }
         .navigationTitle(path.isEmpty ? repo.name : (path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
@@ -382,7 +421,9 @@ struct FileView: View {
             VStack(spacing: 12) {
                 Image(systemName: fileIcon(item.name)).font(.system(size: 44)).foregroundStyle(.secondary)
                 Text("Binary file · \(sizeString(data?.count ?? item.size))").foregroundStyle(.secondary)
-                Button("Download") { shareFile() }.buttonStyle(.borderedProminent)
+                Button { shareFile() } label: { Label("Download", systemImage: "arrow.down.circle.fill") }
+                    .buttonStyle(GradientButtonStyle())
+                    .frame(maxWidth: 220)
             }
         }
     }
@@ -560,6 +601,7 @@ struct ReleasesView: View {
                 }
             }
         }
+        .themedBackground()
         .overlay { if loading && releases.isEmpty { ProgressView() } }
         .navigationTitle("Releases")
         .navigationBarTitleDisplayMode(.inline)
@@ -634,13 +676,13 @@ struct ReleasesView: View {
             }
         } label: {
             HStack {
-                Image(systemName: icon).foregroundStyle(.secondary).frame(width: 24)
+                IconBadge(systemImage: icon, color: icon == "doc.zipper" ? Theme.purple : Theme.indigo, size: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(.primary).lineLimit(1)
                     if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                if busyKey == key { ProgressView() } else { Image(systemName: "arrow.down.circle") }
+                if busyKey == key { ProgressView() } else { Image(systemName: "arrow.down.circle.fill").font(.title3).foregroundStyle(Theme.gradient) }
             }
         }
         .disabled(busyKey != nil)
