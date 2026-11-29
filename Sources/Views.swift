@@ -63,7 +63,7 @@ struct LoginView: View {
             } header: {
                 Text("Personal access token")
             } footer: {
-                Text("Make one at github.com/settings/tokens. Classic token: tick repo and workflow. Fine-grained: Contents, Workflows and Administration (read & write).")
+                Text("Make one at github.com/settings/tokens. Classic token: tick repo and workflow (and delete_repo to delete repos). Fine-grained: Contents, Workflows and Administration (read & write).")
             }
             Section {
                 GradientRowButton("Sign in with token", systemImage: "key.fill") { signInWithToken() }
@@ -164,6 +164,9 @@ struct RepoListView: View {
     @State private var showNew = false
     @State private var showAbout = false
     @State private var path: [Repo] = []
+    @State private var askDelete: Repo?
+    @State private var confirmDelete: Repo?
+    @State private var deleting: Repo?
 
     private var filtered: [Repo] {
         search.isEmpty ? repos : repos.filter { $0.fullName.localizedCaseInsensitiveContains(search) }
@@ -189,6 +192,13 @@ struct RepoListView: View {
                 Section {
                     ForEach(filtered) { repo in
                         NavigationLink(value: repo) { repoRow(repo) }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) { askDelete = repo } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                            .disabled(deleting?.id == repo.id)
+                            .opacity(deleting?.id == repo.id ? 0.4 : 1)
                     }
                 } header: {
                     if !repos.isEmpty { Text(search.isEmpty ? "\(repos.count) repositories" : "\(filtered.count) matches") }
@@ -224,6 +234,27 @@ struct RepoListView: View {
                 }
             }
             .sheet(isPresented: $showAbout) { AboutView() }
+            // Delete step 1: do you want to delete it?
+            .confirmationDialog("Delete \(askDelete?.name ?? "")?", isPresented: Binding(
+                get: { askDelete != nil }, set: { if !$0 { askDelete = nil } }),
+                titleVisibility: .visible, presenting: askDelete) { repo in
+                Button("Delete repository", role: .destructive) {
+                    askDelete = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { confirmDelete = repo }
+                }
+                Button("Cancel", role: .cancel) { askDelete = nil }
+            } message: { repo in
+                Text(repo.fullName)
+            }
+            // Delete step 2: are you sure?
+            .alert("Are you sure?", isPresented: Binding(
+                get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                presenting: confirmDelete) { repo in
+                Button("Delete permanently", role: .destructive) { delete(repo) }
+                Button("Cancel", role: .cancel) {}
+            } message: { repo in
+                Text("\(repo.fullName) will be permanently deleted from GitHub, including its code, issues and releases. This can't be undone.")
+            }
             .task { if repos.isEmpty { await load() } }
         }
     }
@@ -271,6 +302,24 @@ struct RepoListView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func delete(_ repo: Repo) {
+        guard let api = state.api else { return }
+        deleting = repo
+        Task {
+            do {
+                try await api.deleteRepo(repo.fullName)
+                withAnimation { repos.removeAll { $0.id == repo.id } }
+                error = nil
+            } catch let e as GitHubError where e.status == 403 || e.status == 404 {
+                error = "Couldn't delete \(repo.fullName): \(e.message). Deleting needs a token with the delete_repo scope "
+                    + "(or a fine-grained token with Administration: write). Sign out and sign in again with one."
+            } catch {
+                self.error = "Couldn't delete \(repo.fullName): \(error.localizedDescription)"
+            }
+            deleting = nil
+        }
     }
 
     private func load() async {

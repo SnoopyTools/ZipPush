@@ -116,6 +116,11 @@ final class GitHubAPI: @unchecked Sendable {
         return all
     }
 
+    /// Permanently deletes a repo. Needs the delete_repo scope.
+    func deleteRepo(_ fullName: String) async throws {
+        try await json("DELETE", "/repos/\(fullName)")
+    }
+
     func createRepo(name: String, description: String, isPrivate: Bool) async throws -> Repo {
         var body: [String: Any] = ["name": name, "private": isPrivate, "auto_init": false]
         if !description.isEmpty { body["description"] = description }
@@ -152,7 +157,7 @@ enum DeviceFlow {
     }
 
     static func start(clientID: String) async throws -> DeviceCode {
-        let o = try await post("https://github.com/login/device/code", ["client_id": clientID, "scope": "repo workflow"])
+        let o = try await post("https://github.com/login/device/code", ["client_id": clientID, "scope": "repo workflow delete_repo"])
         if let err = o["error"] as? String {
             throw GitHubError(status: 0, message: o["error_description"] as? String ?? err)
         }

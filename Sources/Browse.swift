@@ -138,6 +138,7 @@ struct RepoView: View {
     @State private var downloading = false
     @State private var share: SharedFile?
     @State private var error: String?
+    @State private var urlCopied = false
 
     init(repo: Repo) { self.repo = repo }
 
@@ -208,6 +209,15 @@ struct RepoView: View {
         .sheet(item: $share) { ShareSheet(url: $0.url) }
     }
 
+    private func copyRepoURL() {
+        UIPasteboard.general.string = repo.htmlURL.absoluteString
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        withAnimation { urlCopied = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            withAnimation { urlCopied = false }
+        }
+    }
+
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
@@ -219,7 +229,24 @@ struct RepoView: View {
             .padding(.vertical, 4)
             .background(.white.opacity(0.22), in: Capsule())
             Text(repo.name).font(.title2.bold())
-            Text(repo.fullName).font(.subheadline).opacity(0.85)
+            Button(action: copyRepoURL) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(repo.htmlURL.absoluteString)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: urlCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                        .font(.footnote.bold())
+                }
+                .opacity(0.9)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button(action: copyRepoURL) { Label("Copy address", systemImage: "doc.on.doc") }
+            }
+            if urlCopied {
+                Text("Address copied").font(.caption.bold()).transition(.opacity)
+            }
             if let d = repo.description, !d.isEmpty {
                 Text(d).font(.footnote).opacity(0.92)
             }
