@@ -98,7 +98,31 @@ extension GitHubAPI {
     }
 
     func releases(_ repo: String) async throws -> [Release] {
-        try await decoded([Release].self, "GET", "/repos/\(repo)/releases?per_page=50")
+        let list = try await decoded([Release].self, "GET", "/repos/\(repo)/releases?per_page=50")
+        if !list.isEmpty { return list }
+        // GitHub's release list can lag behind for new repos and come back empty
+        // even though releases exist. Fall back to looking each tag up directly.
+        return await releasesFromTags(repo)
+    }
+
+    private struct TagName: Decodable { let name: String }
+
+    private func releasesFromTags(_ repo: String) async -> [Release] {
+        guard let tags = try? await decoded([TagName].self, "GET", "/repos/\(repo)/tags?per_page=30"), !tags.isEmpty else {
+            return []
+        }
+        var found: [Release] = []
+        await withTaskGroup(of: Release?.self) { group in
+            for tag in tags {
+                group.addTask {
+                    let path = "/repos/\(repo)/releases/tags/\(tag.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag.name)"
+                    return try? await self.decoded(Release.self, "GET", path)
+                }
+            }
+            for await r in group { if let r { found.append(r) } }
+        }
+        // Newest first, like GitHub's own list.
+        return found.sorted { ($0.publishedAt ?? "") > ($1.publishedAt ?? "") }
     }
 
     /// Downloads to a temp file with the given name and returns its URL.
