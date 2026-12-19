@@ -193,35 +193,7 @@ struct RepoListView: View {
                     Text(error).foregroundStyle(.red)
                 }
                 Section {
-                    ForEach(filtered) { repo in
-                        NavigationLink(value: repo) { repoRow(repo) }
-                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                Button { askVisibility = repo } label: {
-                                    Label(repo.isPrivate ? "Make public" : "Make private",
-                                          systemImage: repo.isPrivate ? "lock.open.fill" : "lock.fill")
-                                }
-                                .tint(repo.isPrivate ? Theme.indigo : .orange)
-                            }
-                            .contextMenu {
-                                Button { askVisibility = repo } label: {
-                                    Label(repo.isPrivate ? "Make public" : "Make private",
-                                          systemImage: repo.isPrivate ? "lock.open" : "lock")
-                                }
-                                Button { UIPasteboard.general.string = repo.fullName } label: {
-                                    Label("Copy name", systemImage: "doc.on.doc")
-                                }
-                                Button(role: .destructive) { askDelete = repo } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) { askDelete = repo } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                            .disabled(deleting?.id == repo.id || changingVisibility?.id == repo.id)
-                            .opacity(deleting?.id == repo.id || changingVisibility?.id == repo.id ? 0.4 : 1)
-                    }
+                    ForEach(filtered) { repo in repoItem(repo) }
                 } header: {
                     if !repos.isEmpty { Text(search.isEmpty ? "\(repos.count) repositories" : "\(filtered.count) matches") }
                 }
@@ -258,8 +230,7 @@ struct RepoListView: View {
             }
             .sheet(isPresented: $showAbout) { AboutView() }
             .sheet(isPresented: $showAccount) { AccountView(repos: repos).environmentObject(state) }
-            .alert(askVisibility.map { $0.isPrivate ? "Make \($0.name) public?" : "Make \($0.name) private?" } ?? "",
-                   isPresented: Binding(get: { askVisibility != nil }, set: { if !$0 { askVisibility = nil } }),
+            .alert(visibilityTitle, isPresented: visibilityShown,
                    presenting: askVisibility) { repo in
                 Button(repo.isPrivate ? "Make public" : "Make private", role: repo.isPrivate ? .destructive : nil) {
                     setVisibility(repo, isPrivate: !repo.isPrivate)
@@ -293,6 +264,45 @@ struct RepoListView: View {
             }
             .task { if repos.isEmpty { await load() } }
         }
+    }
+
+    private var visibilityTitle: String {
+        guard let r = askVisibility else { return "" }
+        return r.isPrivate ? "Make \(r.name) public?" : "Make \(r.name) private?"
+    }
+
+    private var visibilityShown: Binding<Bool> {
+        Binding(get: { askVisibility != nil }, set: { if !$0 { askVisibility = nil } })
+    }
+
+    private func repoItem(_ repo: Repo) -> some View {
+                NavigationLink(value: repo) { repoRow(repo) }
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        Button { askVisibility = repo } label: {
+                            Label(repo.isPrivate ? "Make public" : "Make private",
+                                  systemImage: repo.isPrivate ? "lock.open.fill" : "lock.fill")
+                        }
+                        .tint(repo.isPrivate ? Theme.indigo : .orange)
+                    }
+                    .contextMenu {
+                        Button { askVisibility = repo } label: {
+                            Label(repo.isPrivate ? "Make public" : "Make private",
+                                  systemImage: repo.isPrivate ? "lock.open" : "lock")
+                        }
+                        Button { UIPasteboard.general.string = repo.fullName } label: {
+                            Label("Copy name", systemImage: "doc.on.doc")
+                        }
+                        Button(role: .destructive) { askDelete = repo } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) { askDelete = repo } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .disabled(deleting?.id == repo.id || changingVisibility?.id == repo.id)
+                    .opacity(deleting?.id == repo.id || changingVisibility?.id == repo.id ? 0.4 : 1)
     }
 
     private func avatar(size: CGFloat) -> some View {
