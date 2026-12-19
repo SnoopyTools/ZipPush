@@ -99,7 +99,9 @@ extension GitHubAPI {
 
     func releases(_ repo: String) async throws -> [Release] {
         let list = try await decoded([Release].self, "GET", "/repos/\(repo)/releases?per_page=50")
-        if !list.isEmpty { return list }
+        // GitHub orders releases by tag name as text (build-9 before build-14),
+        // so sort newest first by publish date. Drafts have no date: keep them on top.
+        if !list.isEmpty { return list.sorted { ($0.publishedAt ?? "~") > ($1.publishedAt ?? "~") } }
         // GitHub's release list can lag behind for new repos and come back empty
         // even though releases exist. Fall back to looking each tag up directly.
         return await releasesFromTags(repo)
