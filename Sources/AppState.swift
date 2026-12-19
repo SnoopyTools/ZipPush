@@ -48,6 +48,8 @@ final class AppState: ObservableObject {
     @Published var token: String?
     @Published var user: GHUser?
     @Published var scopeWarning: String?
+    /// Raw X-OAuth-Scopes header (nil for fine-grained tokens).
+    @Published var scopes: String?
     @Published var pendingZip: URL?
 
     var api: GitHubAPI? { token.map { GitHubAPI(token: $0) } }
@@ -63,6 +65,7 @@ final class AppState: ObservableObject {
         TokenStore.save(token)
         self.token = token
         self.user = user
+        self.scopes = scopes
         scopeWarning = Self.check(scopes)
     }
 
@@ -71,6 +74,7 @@ final class AppState: ObservableObject {
         do {
             let (u, scopes) = try await api.user()
             user = u
+            self.scopes = scopes
             scopeWarning = Self.check(scopes)
         } catch let e as GitHubError where e.status == 401 {
             signOut()
@@ -81,6 +85,7 @@ final class AppState: ObservableObject {
         TokenStore.delete()
         token = nil
         user = nil
+        scopes = nil
         scopeWarning = nil
     }
 

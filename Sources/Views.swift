@@ -63,7 +63,7 @@ struct LoginView: View {
             } header: {
                 Text("Personal access token")
             } footer: {
-                Text("Make one at github.com/settings/tokens. Classic token: tick repo and workflow (and delete_repo to delete repos). Fine-grained: Contents, Workflows and Administration (read & write).")
+                Text("Make one at github.com/settings/tokens. Classic token: tick repo and workflow (and delete_repo to delete repos). Fine-grained: Contents, Workflows and Administration (read & write). Add user (classic) or Plan: read (fine-grained) to see Actions usage.")
             }
             Section {
                 GradientRowButton("Sign in with token", systemImage: "key.fill") { signInWithToken() }
@@ -167,6 +167,9 @@ struct RepoListView: View {
     @State private var askDelete: Repo?
     @State private var confirmDelete: Repo?
     @State private var deleting: Repo?
+    @State private var askVisibility: Repo?
+    @State private var changingVisibility: Repo?
+    @State private var showAccount = false
 
     private var filtered: [Repo] {
         search.isEmpty ? repos : repos.filter { $0.fullName.localizedCaseInsensitiveContains(search) }
@@ -192,13 +195,32 @@ struct RepoListView: View {
                 Section {
                     ForEach(filtered) { repo in
                         NavigationLink(value: repo) { repoRow(repo) }
+                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                Button { askVisibility = repo } label: {
+                                    Label(repo.isPrivate ? "Make public" : "Make private",
+                                          systemImage: repo.isPrivate ? "lock.open.fill" : "lock.fill")
+                                }
+                                .tint(repo.isPrivate ? Theme.indigo : .orange)
+                            }
+                            .contextMenu {
+                                Button { askVisibility = repo } label: {
+                                    Label(repo.isPrivate ? "Make public" : "Make private",
+                                          systemImage: repo.isPrivate ? "lock.open" : "lock")
+                                }
+                                Button { UIPasteboard.general.string = repo.fullName } label: {
+                                    Label("Copy name", systemImage: "doc.on.doc")
+                                }
+                                Button(role: .destructive) { askDelete = repo } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) { askDelete = repo } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
                             }
-                            .disabled(deleting?.id == repo.id)
-                            .opacity(deleting?.id == repo.id ? 0.4 : 1)
+                            .disabled(deleting?.id == repo.id || changingVisibility?.id == repo.id)
+                            .opacity(deleting?.id == repo.id || changingVisibility?.id == repo.id ? 0.4 : 1)
                     }
                 } header: {
                     if !repos.isEmpty { Text(search.isEmpty ? "\(repos.count) repositories" : "\(filtered.count) matches") }
@@ -218,6 +240,7 @@ struct RepoListView: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
                         if let login = state.user?.login { Text("Signed in as \(login)") }
+                        Button { showAccount = true } label: { Label("Account, token & Actions usage", systemImage: "person.crop.circle") }
                         Button { showAbout = true } label: { Label("About GitXplore", systemImage: "info.circle") }
                         Button(role: .destructive) { state.signOut() } label: {
                             Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
@@ -234,6 +257,19 @@ struct RepoListView: View {
                 }
             }
             .sheet(isPresented: $showAbout) { AboutView() }
+            .sheet(isPresented: $showAccount) { AccountView(repos: repos).environmentObject(state) }
+            .alert(askVisibility.map { $0.isPrivate ? "Make \($0.name) public?" : "Make \($0.name) private?" } ?? "",
+                   isPresented: Binding(get: { askVisibility != nil }, set: { if !$0 { askVisibility = nil } }),
+                   presenting: askVisibility) { repo in
+                Button(repo.isPrivate ? "Make public" : "Make private", role: repo.isPrivate ? .destructive : nil) {
+                    setVisibility(repo, isPrivate: !repo.isPrivate)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { repo in
+                Text(repo.isPrivate
+                     ? "Anyone on the internet will be able to see \(repo.fullName), including its code, history and releases."
+                     : "Only you and collaborators will see \(repo.fullName). Stars and watchers from other people are removed, and Actions minutes start counting against your allowance.")
+            }
             // Delete step 1: do you want to delete it?
             .confirmationDialog("Delete \(askDelete?.name ?? "")?", isPresented: Binding(
                 get: { askDelete != nil }, set: { if !$0 { askDelete = nil } }),
@@ -319,6 +355,26 @@ struct RepoListView: View {
                 self.error = "Couldn't delete \(repo.fullName): \(error.localizedDescription)"
             }
             deleting = nil
+        }
+    }
+
+    private func setVisibility(_ repo: Repo, isPrivate: Bool) {
+        guard let api = state.api else { return }
+        changingVisibility = repo
+        Task {
+            do {
+                let updated = try await api.setVisibility(repo.fullName, isPrivate: isPrivate)
+                if let i = repos.firstIndex(where: { $0.id == repo.id }) {
+                    withAnimation { repos[i] = updated }
+                }
+                error = nil
+            } catch let e as GitHubError where e.status == 403 || e.status == 404 {
+                error = "Couldn't change \(repo.fullName): \(e.message). This needs the repo scope "
+                    + "(or a fine-grained token with Administration: write)."
+            } catch {
+                self.error = "Couldn't change \(repo.fullName): \(error.localizedDescription)"
+            }
+            changingVisibility = nil
         }
     }
 

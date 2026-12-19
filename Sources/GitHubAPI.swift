@@ -121,10 +121,56 @@ final class GitHubAPI: @unchecked Sendable {
         try await json("DELETE", "/repos/\(fullName)")
     }
 
+    /// Makes a repo public or private. Needs repo scope (or Administration: write).
+    func setVisibility(_ fullName: String, isPrivate: Bool) async throws -> Repo {
+        try await decoded(Repo.self, "PATCH", "/repos/\(fullName)", ["private": isPrivate])
+    }
+
+    /// This month's metered usage from GitHub's billing platform.
+    /// Classic tokens need the `user` scope; fine-grained need the "Plan" (read) account permission.
+    func billingUsage(login: String, year: Int, month: Int) async throws -> [UsageItem] {
+        let (data, http) = try await raw("GET", "/users/\(login.pathEscaped)/settings/billing/usage?year=\(year)&month=\(month)")
+        guard (200..<300).contains(http.statusCode) else { throw error(data, http) }
+        struct Wrap: Decodable { let usageItems: [UsageItem]? }
+        return (try JSONDecoder().decode(Wrap.self, from: data)).usageItems ?? []
+    }
+
     func createRepo(name: String, description: String, isPrivate: Bool) async throws -> Repo {
         var body: [String: Any] = ["name": name, "private": isPrivate, "auto_init": false]
         if !description.isEmpty { body["description"] = description }
         return try await decoded(Repo.self, "POST", "/user/repos", body)
+    }
+}
+
+struct UsageItem: Decodable {
+    let product: String?
+    let sku: String?
+    let unitType: String?
+    let quantity: Double?
+    let grossQuantity: Double?
+    let pricePerUnit: Double?
+    let grossAmount: Double?
+    let discountAmount: Double?
+    let netAmount: Double?
+    let repositoryName: String?
+
+    var minutes: Double { quantity ?? grossQuantity ?? 0 }
+    var isActionsMinutes: Bool {
+        (product ?? "").lowercased() == "actions" && (unitType ?? "").lowercased() == "minutes"
+    }
+    /// How many free-allowance minutes one real minute uses up on this runner type.
+    var multiplier: Double {
+        let s = (sku ?? "").lowercased()
+        if s.contains("macos") { return 10 }
+        if s.contains("windows") { return 2 }
+        return 1
+    }
+    var runnerName: String {
+        let s = (sku ?? "").lowercased()
+        if s.contains("macos") { return "macOS" }
+        if s.contains("windows") { return "Windows" }
+        if s.contains("linux") { return "Linux" }
+        return sku ?? "Other"
     }
 }
 
@@ -157,7 +203,7 @@ enum DeviceFlow {
     }
 
     static func start(clientID: String) async throws -> DeviceCode {
-        let o = try await post("https://github.com/login/device/code", ["client_id": clientID, "scope": "repo workflow delete_repo"])
+        let o = try await post("https://github.com/login/device/code", ["client_id": clientID, "scope": "repo workflow delete_repo user"])
         if let err = o["error"] as? String {
             throw GitHubError(status: 0, message: o["error_description"] as? String ?? err)
         }
