@@ -139,6 +139,7 @@ struct RepoView: View {
     @State private var share: SharedFile?
     @State private var error: String?
     @State private var urlCopied = false
+    @State private var showAddWorkflow = false
 
     init(repo: Repo) { self.repo = repo }
 
@@ -191,6 +192,19 @@ struct RepoView: View {
                 }
             }
             Section {
+                Button { showAddWorkflow = true } label: {
+                    IconLabel("Add build workflow", systemImage: "gearshape.2.fill", color: .mint)
+                }
+                .disabled(branch.isEmpty)
+                NavigationLink {
+                    WorkflowPermissionsView(repo: repo)
+                } label: {
+                    IconLabel("Workflow permissions", systemImage: "lock.shield.fill", color: .red)
+                }
+            } header: {
+                Text("Builds")
+            }
+            Section {
                 Button { downloadSource() } label: {
                     HStack {
                         IconLabel("Download source (.zip)", systemImage: "arrow.down.circle.fill", color: .green)
@@ -212,6 +226,9 @@ struct RepoView: View {
         .onAppear { if branch.isEmpty { branch = repo.defaultBranch ?? "main" } }
         .task { await loadBranches() }
         .sheet(item: $share) { ShareSheet(url: $0.url) }
+        .sheet(isPresented: $showAddWorkflow) {
+            AddWorkflowSheet(repo: repo, branch: branch).environmentObject(state)
+        }
     }
 
     private func copyRepoURL() {
@@ -299,6 +316,12 @@ struct DirectoryView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var showNewFile = false
+    @State private var showNewFolder = false
+    @State private var newFolderName = ""
+    @State private var showAddWorkflow = false
+    @State private var pendingDelete: ContentItem?
+    @State private var busyNote: String?
+    @State private var note: String?
 
     init(repo: Repo, branch: String, path: String) {
         self.repo = repo
@@ -323,6 +346,7 @@ struct DirectoryView: View {
                             Image(systemName: "folder.fill").foregroundStyle(Theme.indigo)
                         }
                     }
+                    .modifier(DeleteActions(item: item) { pendingDelete = $0 })
                 case "file":
                     NavigationLink {
                         FileView(repo: repo, branch: branch, item: item)
@@ -337,6 +361,7 @@ struct DirectoryView: View {
                             Text(sizeString(item.size)).font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    .modifier(DeleteActions(item: item) { pendingDelete = $0 })
                 default:
                     Label(item.name, systemImage: item.type == "submodule" ? "shippingbox" : "link")
                         .foregroundStyle(.secondary)
@@ -345,6 +370,23 @@ struct DirectoryView: View {
         }
         .themedBackground()
         .overlay { if loading && items.isEmpty && error == nil { ProgressView() } }
+        .overlay {
+            if let busyNote {
+                ProgressView(busyNote)
+                    .padding(20)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+        .disabled(busyNote != nil)
+        .safeAreaInset(edge: .bottom) {
+            if let note {
+                Text(note)
+                    .font(.footnote)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(.bottom, 8)
+            }
+        }
         .navigationTitle(path.isEmpty ? repo.name : (path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -355,13 +397,96 @@ struct DirectoryView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button { showNewFile = true } label: { Image(systemName: "doc.badge.plus") }
+                Menu {
+                    Button { showNewFile = true } label: { Label("New file", systemImage: "doc.badge.plus") }
+                    Button { newFolderName = ""; showNewFolder = true } label: {
+                        Label("New folder", systemImage: "folder.badge.plus")
+                    }
+                    Divider()
+                    Button { showAddWorkflow = true } label: {
+                        Label("Add build workflow", systemImage: "gearshape.2.fill")
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                }
             }
         }
         .refreshable { await load() }
         .onAppear { Task { await load() } }
         .sheet(isPresented: $showNewFile) {
             NewFileView(repo: repo, branch: branch, folder: path) { Task { await load() } }
+        }
+        .sheet(isPresented: $showAddWorkflow) {
+            AddWorkflowSheet(repo: repo, branch: branch) { Task { await load() } }.environmentObject(state)
+        }
+        .alert("New folder", isPresented: $showNewFolder) {
+            TextField("Folder name (e.g. src/models)", text: $newFolderName)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Create") { createFolder() }
+        } message: {
+            Text("GitHub doesn't keep empty folders, so a .gitkeep file is added inside it. Commits to \(branch).")
+        }
+        .confirmationDialog(Text(pendingDelete.map { "Delete \($0.name)?" } ?? "Delete?"),
+                            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible,
+                            presenting: pendingDelete) { item in
+            Button(item.type == "dir" ? "Delete folder and commit" : "Delete and commit", role: .destructive) {
+                delete(item)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text(item.type == "dir"
+                 ? "Everything inside \(item.name) is removed in one commit to \(branch). You can restore it from the repo's history."
+                 : "This commits the deletion to \(branch). You can restore it from the repo's history.")
+        }
+    }
+
+    private func createFolder() {
+        guard let api = state.api else { return }
+        let name = newFolderName.trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !name.isEmpty else { return }
+        let full = path.isEmpty ? name : path + "/" + name
+        busyNote = "Creating folder…"
+        Task {
+            do {
+                try await api.createFolder(repo.fullName, path: full, branch: branch)
+                flash("Created \(name)")
+                await load()
+            } catch {
+                flash(error.localizedDescription)
+            }
+            busyNote = nil
+        }
+    }
+
+    private func delete(_ item: ContentItem) {
+        guard let api = state.api else { return }
+        busyNote = "Deleting \(item.name)…"
+        Task {
+            do {
+                if item.type == "dir" {
+                    let n = try await api.deleteFolder(repo.fullName, path: item.path, branch: branch,
+                                                       message: "Delete \(item.name)")
+                    flash("Deleted \(item.name) (\(n) file\(n == 1 ? "" : "s"))")
+                } else {
+                    try await api.deleteFile(repo.fullName, path: item.path, branch: branch, sha: item.sha,
+                                             message: "Delete \(item.name)")
+                    flash("Deleted \(item.name)")
+                }
+                withAnimation { items.removeAll { $0.id == item.id } }
+            } catch {
+                flash(error.localizedDescription)
+            }
+            busyNote = nil
+        }
+    }
+
+    private func flash(_ text: String) {
+        withAnimation { note = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if note == text { withAnimation { note = nil } }
         }
     }
 
