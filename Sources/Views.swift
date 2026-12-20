@@ -553,11 +553,8 @@ struct PushView: View {
         .themedBackground()
         .navigationTitle(repo.name)
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.zip]) { result in
-            switch result {
-            case .success(let url): load(url)
-            case .failure(let e): error = e.localizedDescription
-            }
+        .filePicker(isPresented: $showImporter, types: [.zip]) { urls in
+            if let url = urls.first { load(url) }
         }
         .confirmationDialog("\(repo.name) already has files", isPresented: $askMode, titleVisibility: .visible) {
             Button("Replace everything", role: .destructive) { start(.replace) }

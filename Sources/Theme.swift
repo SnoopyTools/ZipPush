@@ -164,6 +164,8 @@ struct AboutView: View {
                     IconLabel("Browse and edit code", systemImage: "chevron.left.forwardslash.chevron.right", color: .blue)
                     IconLabel("Commit changes and new files", systemImage: "checkmark.seal.fill", color: .green)
                     IconLabel("Releases and downloads", systemImage: "shippingbox.fill", color: .orange)
+                    IconLabel("Actions runs, logs and artifacts", systemImage: "play.rectangle.on.rectangle.fill", color: .indigo)
+                    IconLabel("Publish builds to releases", systemImage: "paperplane.fill", color: .teal)
                     IconLabel("Push a zip as one commit", systemImage: "arrow.up.doc.fill", color: Theme.purple)
                     IconLabel("Create new repos", systemImage: "plus.rectangle.on.folder.fill", color: .pink)
                 }

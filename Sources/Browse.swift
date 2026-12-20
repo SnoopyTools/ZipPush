@@ -112,7 +112,7 @@ struct CommitSheet: View {
     }
 }
 
-private func fileIcon(_ name: String) -> String {
+func fileIcon(_ name: String) -> String {
     switch (name as NSString).pathExtension.lowercased() {
     case "swift", "m", "h", "c", "cpp", "mm", "js", "ts", "py", "sh", "rb", "go", "rs", "java", "kt": return "chevron.left.forwardslash.chevron.right"
     case "png", "jpg", "jpeg", "gif", "heic", "webp", "svg": return "photo"
@@ -123,7 +123,7 @@ private func fileIcon(_ name: String) -> String {
     }
 }
 
-private func sizeString(_ bytes: Int) -> String {
+func sizeString(_ bytes: Int) -> String {
     ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
 }
 
@@ -173,6 +173,11 @@ struct RepoView: View {
                     DirectoryView(repo: repo, branch: branch, path: "")
                 } label: {
                     IconLabel("Browse code", systemImage: "chevron.left.forwardslash.chevron.right", color: .blue)
+                }
+                NavigationLink {
+                    ActionsView(repo: repo, branch: branch)
+                } label: {
+                    IconLabel("Actions & builds", systemImage: "play.rectangle.on.rectangle.fill", color: .indigo)
                 }
                 NavigationLink {
                     ReleasesView(repo: repo)
@@ -609,6 +614,7 @@ struct ReleasesView: View {
     @State private var busyKey: String?
     @State private var share: SharedFile?
     @State private var copied: String?
+    @State private var showNew = false
 
     init(repo: Repo) { self.repo = repo }
 
@@ -635,6 +641,14 @@ struct ReleasesView: View {
         .refreshable { await load() }
         .task { await load() }
         .sheet(item: $share) { ShareSheet(url: $0.url) }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showNew = true } label: { Image(systemName: "plus") }
+            }
+        }
+        .sheet(isPresented: $showNew) {
+            NewReleaseView(repo: repo) { Task { await load() } }.environmentObject(state)
+        }
         .safeAreaInset(edge: .bottom) {
             if let copied {
                 Label(copied, systemImage: "link").font(.footnote).padding(8)

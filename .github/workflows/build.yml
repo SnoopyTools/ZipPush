@@ -2,7 +2,7 @@ name: Build GitXplore
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,7 @@ jobs:
           path: GitXplore.ipa
 
       - name: Publish release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
