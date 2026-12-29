@@ -798,9 +798,9 @@ struct ReleasesView: View {
         }
     }
 
-    private func assetRow(_ asset: Asset) -> some View {
+    @ViewBuilder private func assetRow(_ asset: Asset) -> some View {
         let detail = "\(sizeString(asset.size)) · \(asset.downloadCount) downloads"
-        return downloadRow(key: "a\(asset.id)", title: asset.name, icon: fileIcon(asset.name),
+        downloadRow(key: "a\(asset.id)", title: asset.name, icon: fileIcon(asset.name),
                            detail: detail, link: asset.browserDownloadURL) {
             guard let api = state.api else { throw GitHubError(status: 0, message: "Signed out") }
             return try await api.download(asset.url, accept: "application/octet-stream", fileName: asset.name)
