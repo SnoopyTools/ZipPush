@@ -805,6 +805,45 @@ struct ReleasesView: View {
             guard let api = state.api else { throw GitHubError(status: 0, message: "Signed out") }
             return try await api.download(asset.url, accept: "application/octet-stream", fileName: asset.name)
         }
+        if ["ipa", "tipa"].contains((asset.name as NSString).pathExtension.lowercased()) {
+            Button { installInLiveContainer(asset) } label: {
+                HStack {
+                    Label("Install in LiveContainer", systemImage: "square.and.arrow.down.on.square")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if busyKey == "lc\(asset.id)" { ProgressView() }
+                }
+            }
+            .disabled(busyKey != nil)
+        }
+    }
+
+    /// Hands LiveContainer a link it can download by itself. It has no GitHub sign-in, so for a
+    /// private repo we pass the short-lived signed link GitHub redirects to.
+    private func installInLiveContainer(_ asset: Asset) {
+        busyKey = "lc\(asset.id)"
+        error = nil
+        Task {
+            defer { busyKey = nil }
+            do {
+                var link = asset.browserDownloadURL
+                if repo.isPrivate {
+                    guard let api = state.api else { throw GitHubError(status: 0, message: "Signed out") }
+                    link = try await api.signedLink(asset.url)
+                }
+                var safe = CharacterSet.alphanumerics
+                safe.insert(charactersIn: "-._~")
+                guard let encoded = link.addingPercentEncoding(withAllowedCharacters: safe),
+                      let url = URL(string: "livecontainer://install?url=" + encoded) else {
+                    throw GitHubError(status: 0, message: "Bad download link")
+                }
+                openURL(url) { opened in
+                    if !opened { error = "Couldn't open LiveContainer. Check that it's installed." }
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     private func sourceRow(_ rel: Release, zipball: String) -> some View {

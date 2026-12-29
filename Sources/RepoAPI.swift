@@ -127,6 +127,19 @@ extension GitHubAPI {
         return found.sorted { ($0.publishedAt ?? "") > ($1.publishedAt ?? "") }
     }
 
+    /// The temporary, sign-in-free address GitHub redirects an asset download to.
+    func signedLink(_ assetURL: String) async throws -> String {
+        guard let url = URL(string: assetURL) else { throw GitHubError(status: 0, message: "Bad download link") }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        req.setValue("GitXplore", forHTTPHeaderField: "User-Agent")
+        let (data, resp) = try await URLSession.shared.data(for: req, delegate: NoRedirect())
+        guard let http = resp as? HTTPURLResponse else { throw GitHubError(status: 0, message: "No response") }
+        guard let location = http.value(forHTTPHeaderField: "Location") else { throw error(data, http) }
+        return location
+    }
+
     /// Downloads to a temp file with the given name and returns its URL.
     func download(_ urlString: String, accept: String, fileName: String) async throws -> URL {
         guard let url = URL(string: urlString.hasPrefix("http") ? urlString : "https://api.github.com" + urlString) else {
@@ -149,5 +162,12 @@ extension GitHubAPI {
         let dest = dir.appendingPathComponent(fileName.replacingOccurrences(of: "/", with: "-"))
         try fm.moveItem(at: tmp, to: dest)
         return dest
+    }
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
