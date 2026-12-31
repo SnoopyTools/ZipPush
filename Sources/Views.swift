@@ -168,6 +168,7 @@ struct RepoListView: View {
     @State private var confirmDelete: Repo?
     @State private var deleting: Repo?
     @State private var askVisibility: Repo?
+    @State private var renaming: Repo?
     @State private var changingVisibility: Repo?
     @State private var showAccount = false
 
@@ -204,7 +205,7 @@ struct RepoListView: View {
             .searchable(text: $search, prompt: "Search repos")
             .refreshable { await load() }
             .navigationTitle("GitXplore")
-            .navigationDestination(for: Repo.self) { RepoView(repo: $0) }
+            .navigationDestination(for: Repo.self) { RepoView(repo: $0, onRename: replace) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showNew = true } label: { Image(systemName: "plus.circle.fill").font(.title3) }
@@ -230,6 +231,7 @@ struct RepoListView: View {
             }
             .sheet(isPresented: $showAbout) { AboutView() }
             .sheet(isPresented: $showAccount) { AccountView(repos: repos).environmentObject(state) }
+            .sheet(item: $renaming) { RenameRepoSheet(repo: $0, onRename: replace).environmentObject(state) }
             .alert(visibilityTitle, isPresented: visibilityShown,
                    presenting: askVisibility) { repo in
                 Button(repo.isPrivate ? "Make public" : "Make private", role: repo.isPrivate ? .destructive : nil) {
@@ -283,8 +285,11 @@ struct RepoListView: View {
                                   systemImage: repo.isPrivate ? "lock.open.fill" : "lock.fill")
                         }
                         .tint(repo.isPrivate ? Theme.indigo : .orange)
+                        Button { renaming = repo } label: { Label("Rename", systemImage: "pencil") }
+                            .tint(.blue)
                     }
                     .contextMenu {
+                        Button { renaming = repo } label: { Label("Rename", systemImage: "pencil") }
                         Button { askVisibility = repo } label: {
                             Label(repo.isPrivate ? "Make public" : "Make private",
                                   systemImage: repo.isPrivate ? "lock.open" : "lock")
@@ -348,6 +353,13 @@ struct RepoListView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func replace(_ updated: Repo) {
+        if let i = repos.firstIndex(where: { $0.id == updated.id }) {
+            withAnimation { repos[i] = updated }
+        }
+        error = nil
     }
 
     private func delete(_ repo: Repo) {
