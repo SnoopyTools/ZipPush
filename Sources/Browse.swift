@@ -132,7 +132,9 @@ func sizeString(_ bytes: Int) -> String {
 struct RepoView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.openURL) private var openURL
-    let repo: Repo
+    let onRename: (Repo) -> Void
+    @State private var repo: Repo
+    @State private var showRename = false
     @State private var branches: [String] = []
     @State private var branch = ""
     @State private var downloading = false
@@ -141,7 +143,10 @@ struct RepoView: View {
     @State private var urlCopied = false
     @State private var showAddWorkflow = false
 
-    init(repo: Repo) { self.repo = repo }
+    init(repo: Repo, onRename: @escaping (Repo) -> Void = { _ in }) {
+        _repo = State(initialValue: repo)
+        self.onRename = onRename
+    }
 
     private var branchOptions: [String] {
         var b = branches
@@ -215,6 +220,9 @@ struct RepoView: View {
                 Button { openURL(repo.htmlURL) } label: {
                     IconLabel("Open on GitHub", systemImage: "safari.fill", color: .gray)
                 }
+                Button { showRename = true } label: {
+                    IconLabel("Rename repo", systemImage: "pencil", color: .blue)
+                }
             }
             if let error {
                 Section { Text(error).foregroundStyle(.red) }
@@ -226,6 +234,13 @@ struct RepoView: View {
         .onAppear { if branch.isEmpty { branch = repo.defaultBranch ?? "main" } }
         .task { await loadBranches() }
         .sheet(item: $share) { ShareSheet(url: $0.url) }
+        .sheet(isPresented: $showRename) {
+            RenameRepoSheet(repo: repo) { updated in
+                repo = updated
+                onRename(updated)
+            }
+            .environmentObject(state)
+        }
         .sheet(isPresented: $showAddWorkflow) {
             AddWorkflowSheet(repo: repo, branch: branch).environmentObject(state)
         }

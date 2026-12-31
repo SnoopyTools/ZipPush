@@ -4,6 +4,7 @@ Browse, edit and push to your GitHub repos from your iPhone. Sign in, pick or cr
 
 - Sign in with GitHub's device code login (needs an OAuth App client ID) or a personal access token
 - Create repos or pick from yours, and delete them (swipe left, then confirm twice; needs the `delete_repo` scope)
+- Rename a repo: swipe right or long-press it in the list, or use Rename repo on its page
 - Shows each repo's full GitHub address; tap it to copy it
 - Strips `__MACOSX`, `.DS_Store`, `._*` and `.git`, and can use the contents of a single top-level folder
 - Asks whether to **replace** the repo or **add & overwrite** when it already has files
